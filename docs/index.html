@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>context-store: customer context for AI agents</title>
+<meta name="description" content="Event log, structured memory store and policy-first retrieval for customer context. Java 17, tested, runs in one command.">
+<style>
+:root{--bg:#fff;--fg:#14181f;--mut:#566070;--line:#dfe3ea;--acc:#0b5fff;--code:#f4f6f9}
+@media(prefers-color-scheme:dark){:root{--bg:#0e1116;--fg:#e8ecf2;--mut:#9aa4b2;--line:#262c36;--acc:#6aa0ff;--code:#171b22}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.6 system-ui,-apple-system,Segoe UI,sans-serif}
+main{max-width:860px;margin:0 auto;padding:48px 20px 80px}
+h1{font-size:2.2rem;line-height:1.15;margin:0 0 12px}
+h2{font-size:1.25rem;margin:40px 0 10px}
+p,li{color:var(--fg)}
+.lead{font-size:1.15rem;color:var(--mut);margin:0 0 24px}
+a{color:var(--acc)}
+.btn{display:inline-block;padding:9px 16px;border:1px solid var(--acc);border-radius:6px;text-decoration:none;font-weight:600;margin-right:8px}
+.btn.p{background:var(--acc);color:var(--bg)}
+pre{background:var(--code);border:1px solid var(--line);border-radius:8px;padding:14px 16px;overflow-x:auto;font:13.5px/1.5 ui-monospace,Menlo,Consolas,monospace}
+code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.92em}
+table{border-collapse:collapse;width:100%;font-size:.95rem}
+th,td{border-bottom:1px solid var(--line);padding:8px 10px;text-align:left;vertical-align:top}
+th{color:var(--mut);font-weight:600}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin:20px 0}
+.card{border:1px solid var(--line);border-radius:8px;padding:12px 14px}
+.card b{display:block;font-size:1.4rem}
+.card span{color:var(--mut);font-size:.9rem}
+footer{margin-top:48px;color:var(--mut);font-size:.9rem}
+</style>
+</head>
+<body>
+<main>
+<h1>context-store</h1>
+<p class="lead">Customer context for AI agents. An event log, a structured memory store, and a retrieval layer that decides what each caller may see before it ranks anything.</p>
+<p><a class="btn p" href="https://github.com/gerardrecinto/context-store">View on GitHub</a><a class="btn" href="#run">Run it</a></p>
+
+<div class="grid">
+<div class="card"><b>15 tests</b><span>replay order, policy, lineage, HTTP</span></div>
+<div class="card"><b>7 us p50</b><span>query latency, in memory, M4</span></div>
+<div class="card"><b>620k/s</b><span>events ingested, single process</span></div>
+<div class="card"><b>1 dependency</b><span>Jackson. HTTP is the JDK server.</span></div>
+</div>
+
+<h2 id="run">Run it</h2>
+<pre>git clone https://github.com/gerardrecinto/context-store && cd context-store
+mvn -q package
+java -jar target/context-store.jar demo</pre>
+<p>Needs Java 17+ and Maven. The demo seeds one synthetic customer and reads the same context under three purposes.</p>
+
+<h2>Same query, three purposes</h2>
+<pre>PURPOSE PERSONALIZATION  query: "refund email preference"
+  preference.channel      email              score=2.793 event=e5
+  support_contact.topic   refund delay       score=1.262 event=e7
+  profile_update.email    alice@example.com  score=0.187 event=e1
+  withheld by policy: 1
+
+PURPOSE ANALYTICS
+  preference.channel      email              score=2.353 event=e5
+  profile_update.email    h:ff8d9819         score=0.210 event=e1
+  withheld by policy: 1</pre>
+<p>Analytics sees the email masked and never sees the filing status. The "refund delay" note is masked for analytics, and masked values are not searchable, so it does not show up even though the query text matches it.</p>
+
+<h2>How it works</h2>
+<table>
+<tr><th>Step</th><th>What happens</th></tr>
+<tr><td>Ingest</td><td>Schema per event type, allowed attributes, size and clock-skew checks, known sources only. Rejects go to a dead-letter file with the reason. Duplicate ids are ignored.</td></tr>
+<tr><td>Store</td><td>Each key keeps a timeline of values. A late event lands in its place. Replaying the log in any order gives the same state.</td></tr>
+<tr><td>Lineage</td><td>Every fact points at the event and source that produced it. <code>/history</code> returns every value with valid-from and valid-to.</td></tr>
+<tr><td>Policy</td><td>Key sensitivity (public, personal, sensitive) crossed with purpose (support, personalization, analytics) gives allow, mask or deny. Unknown keys are sensitive. Model-inferred events cannot set sensitive fields.</td></tr>
+<tr><td>Retrieve</td><td>BM25 over the facts the purpose may see, weighted by source confidence and a 90-day recency half-life. Hidden facts cannot change scores.</td></tr>
+<tr><td>Audit</td><td>Each read records caller, purpose, what was returned and what was withheld. The audit endpoint needs a bearer token.</td></tr>
+</table>
+
+<h2>HTTP</h2>
+<pre>java -jar target/context-store.jar serve --port 8080 --data ./data
+
+curl -XPOST localhost:8080/events -d '{"id":"e1","subject":"cust-1","type":"profile_update",
+  "attrs":{"email":"alice@example.com"},"source":"user_stated","occurredAt":"2026-12-01T00:00:00Z"}'
+curl "localhost:8080/context?subject=cust-1&amp;purpose=analytics&amp;q=email" -H "X-Caller: agent-1"</pre>
+
+<h2>Limits</h2>
+<ul>
+<li>Single node. JSONL files plus an in-memory index rebuilt on start. No clustering or compaction.</li>
+<li>Events arrive over HTTP or from the log. No Kafka consumer yet; <code>ContextService.ingest</code> is where one would plug in.</li>
+<li>Caller identity is a header. Put it behind a gateway that authenticates.</li>
+<li>Lexical retrieval only. No embeddings.</li>
+<li>Synthetic data only. Not audited against any compliance regime.</li>
+</ul>
+
+<footer>Gerard Louis Recinto. MIT license. Benchmarks are single-process numbers from <code>contextstore.Bench</code>.</footer>
+</main>
+</body>
+</html>
