@@ -2,8 +2,9 @@
 
 **Customer context for AI agents: an event log, a structured memory store, and a retrieval layer that enforces who may see what.**
 
-[![ci](https://github.com/gerardrecinto/context-store/actions/workflows/ci.yml/badge.svg)](https://github.com/gerardrecinto/context-store/actions/workflows/ci.yml)
-[Docs site](https://gerardrecinto.github.io/context-store/) | Java 17 | one runtime dependency (Jackson) | MIT
+**[Live page: gerardrecinto.github.io/context-store](https://gerardrecinto.github.io/context-store/)**
+
+[![ci](https://github.com/gerardrecinto/context-store/actions/workflows/ci.yml/badge.svg)](https://github.com/gerardrecinto/context-store/actions/workflows/ci.yml) Java 17 | one runtime dependency (Jackson) | MIT
 
 An agent that personalizes needs customer context. It also must not read what its purpose does not allow. This service puts that rule in the read path, so ranking, search and history all follow the same policy.
 
